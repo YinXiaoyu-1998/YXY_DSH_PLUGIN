@@ -15,7 +15,11 @@ Minimum fields:
     {
       "name": "dsh-<purpose>",
       "version": "0.1.0",
-      "private": true,
+      "repository": {
+        "type": "git",
+        "url": "git+https://github.com/YinXiaoyu-1998/YXY_DSH_PLUGIN.git",
+        "directory": "plugins/<purpose>"
+      },
       "type": "module",
       "main": "lib/index.mjs",
       "exports": {
@@ -32,10 +36,15 @@ Minimum fields:
       },
       "peerDependencies": {
         "@deepseek-ai/cordis": "^4.0.0"
+      },
+      "license": "MIT",
+      "publishConfig": {
+        "registry": "https://registry.npmjs.org",
+        "access": "public"
       }
     }
 
-Omit dsh.client for a host-only plugin. Keep peer ranges narrow enough to catch real incompatibilities, but not so narrow that a preview patch release blocks loading.
+Omit `private` for any package you intend to publish. Omit dsh.client for a host-only plugin. Keep peer ranges narrow enough to catch real incompatibilities, but not so narrow that a preview patch release blocks loading.
 
 ## 3. Add the host row
 
@@ -90,13 +99,22 @@ Delete the probe profile after testing. Do not edit the desktop profile until th
 
 ## 8. Publish to npm
 
-The tarball is the distribution artifact, so validate the packed list, not the
-checkout:
+The tarball is the distribution artifact. A brand-new package needs one initial
+publish before npm can attach a trusted publisher to it. Sign in interactively
+with 2FA, validate the packed list, and publish that first version:
 
     cd plugins/purpose
     npm test
     npm pack --dry-run        # confirm lib/, locale/, icon.svg, LICENSE, patch
-    npm publish               # publishConfig pins registry.npmjs.org
+    npm login --registry=https://registry.npmjs.org
+    npm publish --registry=https://registry.npmjs.org
+
+Immediately add the package's npm Trusted Publisher and complete the first
+trusted publishing release within two days; see [releasing.md](releasing.md).
+After that, do not publish later versions from a laptop. Bump `version` in a PR
+and merge it to `main`; `.github/workflows/publish.yml` publishes every
+unpublished plugin version through GitHub Actions OIDC. Do not add an
+`NPM_TOKEN` secret.
 
 Then install the *package name* in a throwaway profile and delete that profile:
 
@@ -137,5 +155,5 @@ bump, so bump `version` before asking anyone to reinstall.
 
 - Add the plugin to README.md and README.zh.md.
 - Add it to plugins/README.md.
-- Bump the plugin version when behavior changes.
+- Bump the plugin version when behavior changes; merging the bump to `main` triggers the Trusted Publishing workflow.
 - Keep the plugin README focused on usage; put design notes in the plugin docs/ directory.
