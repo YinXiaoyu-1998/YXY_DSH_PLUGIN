@@ -16,7 +16,7 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +36,9 @@ const META_DESCRIPTION = 'Create, edit, and review PDFs';
 const DEMO_SKILL = 'e2e-display-demo';
 const DEMO_LABEL = '动态技能示例';
 const DEMO_DESCRIPTION = '来自 openai.yaml 的中文说明';
+const DEMO_LABEL_UPDATED = '动态技能示例·已更新';
+const DEMO_DESCRIPTION_UPDATED = '更新后的 openai.yaml 中文说明';
+const METADATA_ROUTE = '/__dsh-skill-display-enrichment/metadata';
 
 function writeSkill(projectDir, name, description, yaml) {
   const skillDir = join(projectDir, '.agents', 'skills', name);
@@ -52,6 +55,17 @@ function writeSkill(projectDir, name, description, yaml) {
     '',
   ].join('\n'));
   if (yaml) writeFileSync(join(skillDir, 'agents', 'openai.yaml'), yaml);
+}
+
+function writeDemoYaml(workspaceDirs, label, description) {
+  for (const dir of workspaceDirs) {
+    const yamlPath = join(dir, '.agents', 'skills', DEMO_SKILL, 'agents', 'openai.yaml');
+    writeFileSync(yamlPath, [
+      `display_name: "${label}"`,
+      `short_description: "${description}"`,
+      '',
+    ].join('\n'));
+  }
 }
 
 function seedWorkspaceHome(home, workspaceDirs) {
@@ -103,6 +117,7 @@ function seedWorkspaceHome(home, workspaceDirs) {
   // Seed the migration-3 workspace store directly: adding a workspace through the UI
   // requires an account/model credential, which a login-free CI smoke test must avoid.
   writeFileSync(join(home, 'storages', 'workspace.json'), JSON.stringify(store, null, 2) + '\n');
+  return { workspaceIds };
 }
 
 async function dismissPreviewNotice(browser) {
@@ -128,6 +143,79 @@ async function dismissPreviewNotice(browser) {
 }
 
 const readRows = () => `(() => Array.from(document.querySelectorAll('[data-row-key^="workspace:"]')).map((row) => ({ key: row.getAttribute('data-row-key'), expanded: row.getAttribute('aria-expanded') === 'true', text: (row.innerText || '').trim().slice(0, 80) })))()`;
+
+async function focusComposer(browser) {
+  return browser.evaluate(`(() => {
+    const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    const input = inputs[inputs.length - 1];
+    if (!input) return false;
+    input.focus();
+    return true;
+  })()`);
+}
+
+async function typeSkillQuery(browser, name) {
+  assert.equal(await focusComposer(browser), true, 'could not focus the composer contenteditable');
+  await browser.pressKey('/', 'Slash', 191, { text: '/' });
+  // Let React commit the trigger character before inserting the query; sending both CDP input
+  // events back-to-back can race on Linux/CI and drop the slash before the menu opens.
+  try {
+    await browser.waitFor(`(() => {
+      const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+      return inputs.some((el) => (el.innerText || '').trim() === '/');
+    })()`, { timeoutMs: 3000, label: 'slash trigger in composer' });
+  } catch {
+    await focusComposer(browser);
+    await browser.insertText('/');
+    await browser.waitFor(`(() => {
+      const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+      return inputs.some((el) => (el.innerText || '').trim() === '/');
+    })()`, { timeoutMs: 5000, label: 'slash trigger inserted into composer' });
+  }
+  await browser.insertText(name);
+  await browser.waitFor(`(() => {
+    const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+    const text = inputs.map((el) => el.innerText || '').join('').trim();
+    return text === '/' + ${JSON.stringify(name)} ? text : '';
+  })()`, { timeoutMs: 5000, label: 'skill query text in composer' });
+}
+
+async function readSkillDiagnose(browser) {
+  return browser.evaluate(`(() => { const api = window.__DSH_SKILL_DISPLAY_ENRICHMENT__; if (!api) return null; try { return api.diagnose(); } catch (error) { return { diagnoseError: String((error && error.message) || error) }; } })()`);
+}
+
+async function clearComposer(browser) {
+  assert.equal(await focusComposer(browser), true, 'could not focus the composer contenteditable for clearing');
+  const modifiers = process.platform === 'darwin' ? 4 : 2; // Meta on macOS, Control elsewhere
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers });
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, nativeVirtualKeyCode: 65, modifiers });
+  await browser.pressKey('Backspace', 'Backspace', 8);
+  await browser.waitFor(`(() => {
+    const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+    return inputs.map((el) => el.innerText || '').join('').trim() === '';
+  })()`, { timeoutMs: 5000, label: 'empty composer after clearing' });
+}
+
+function readSeededSessionId(home, workspaceId) {
+  try {
+    const store = JSON.parse(readFileSync(join(home, 'storages', 'workspace.json'), 'utf8'));
+    const ids = store && store.tables && store.tables.workspaces && store.tables.workspaces[workspaceId] && store.tables.workspaces[workspaceId].sessionIds;
+    return Array.isArray(ids) && typeof ids[0] === 'string' && ids[0].length > 0 ? ids[0] : null;
+  } catch { return null; }
+}
+
+async function waitForSeededSessionId(home, workspaceId, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const id = readSeededSessionId(home, workspaceId);
+    if (id) return id;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for the seeded workspace to record a session id in ${join(home, 'storages', 'workspace.json')}`);
+    await sleep(100);
+  }
+}
 
 async function run() {
   let dshBin;
@@ -158,7 +246,7 @@ async function run() {
   console.log(`[e2e] DSH_BIN=${dshBin}`);
   console.log(`[e2e] CHROME_PATH=${chromeBin}`);
   try {
-    seedWorkspaceHome(home, workspaceDirs);
+    const { workspaceIds } = seedWorkspaceHome(home, workspaceDirs);
     await runDsh(dshBin, ['--profile', PROFILE_NAME, '--from-default-profile', 'web', '--dump-config'], {
       env: childEnv, cwd: tempDir, timeoutMs: 90000, label: 'create isolated web profile',
     });
@@ -188,6 +276,8 @@ async function run() {
     assert.ok(initialRows.length >= 2, `expected >=2 workspace rows, got ${initialRows.length}`);
     assert.ok(initialRows.some((row) => row.expanded), 'expected at least one expanded workspace row initially');
     console.log(`[e2e] workspace rows initially: total=${initialRows.length} expanded=${initialRows.filter((row) => row.expanded).length}`);
+    const sessionId = await waitForSeededSessionId(home, workspaceIds[0]);
+    console.log(`[e2e] seeded session id: ${sessionId}`);
 
     const buttonInfo = await browser.evaluate(`(() => {
       const button = document.querySelector('[data-dsh-workspace-collapse-all]');
@@ -267,38 +357,122 @@ async function run() {
     assert.ok(expandedReport.report.summary.expanded >= 2, 'diagnostics summary.expanded must reflect expanded rows');
     console.log(`[e2e] expand -> ${expandedCount} rows open; summary=${JSON.stringify(expandedReport.report.summary)}`);
 
-    // ---- skill-display-enrichment: real / menu label and command insertion ----
-    const focused = await browser.evaluate(`(() => {
-      const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => {
-        const rect = el.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0;
-      });
-      const input = inputs[inputs.length - 1];
-      if (!input) return false;
-      input.focus();
-      return true;
+    // ---- skill-display-enrichment: host route, dynamic metadata, real / menu ----
+    const routeUrl = METADATA_ROUTE + '?sessionId=' + encodeURIComponent(sessionId);
+    const metadataResponse = await browser.evaluate(`(async () => {
+      const response = await fetch(${JSON.stringify(routeUrl)}, { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
+      const rawText = await response.text();
+      let json = null;
+      try { json = JSON.parse(rawText); } catch {}
+      return { status: response.status, contentType: response.headers.get('content-type') || '', rawText, json };
     })()`);
-    assert.equal(focused, true, 'could not focus the composer contenteditable');
-    await browser.pressKey('/', 'Slash', 191, { text: '/' });
-    await browser.insertText(META_SKILL);
+    assert.equal(metadataResponse.status, 200, `metadata route returned HTTP ${metadataResponse.status}: ${String(metadataResponse.rawText).slice(0, 300)}`);
+    assert.match(metadataResponse.contentType, /^application\/json\b/i, 'metadata route must return application/json');
+    const metadataJson = metadataResponse.json;
+    assert.ok(metadataJson && typeof metadataJson === 'object' && !Array.isArray(metadataJson), 'metadata route body must be a JSON object');
+    assert.deepEqual(Object.keys(metadataJson).sort(), ['entries', 'revision', 'version'], 'metadata JSON must expose only version/revision/entries');
+    assert.equal(metadataJson.version, 1);
+    assert.match(metadataJson.revision, /^[0-9a-f]{12}$/, 'metadata revision must be 12 lowercase hex characters');
+    assert.ok(metadataJson.entries && typeof metadataJson.entries === 'object' && !Array.isArray(metadataJson.entries), 'metadata entries must be an object');
+    assert.equal(metadataJson.entries[META_SKILL] && metadataJson.entries[META_SKILL].label, META_LABEL);
+    assert.equal(metadataJson.entries[META_SKILL] && metadataJson.entries[META_SKILL].description, META_DESCRIPTION);
+    assert.equal(metadataJson.entries[DEMO_SKILL] && metadataJson.entries[DEMO_SKILL].label, DEMO_LABEL);
+    assert.equal(metadataJson.entries[DEMO_SKILL] && metadataJson.entries[DEMO_SKILL].description, DEMO_DESCRIPTION);
+    for (const [name, entry] of Object.entries(metadataJson.entries)) {
+      assert.ok(entry && typeof entry === 'object' && !Array.isArray(entry), `metadata entry ${name} must be an object`);
+      for (const key of Object.keys(entry)) assert.ok(key === 'label' || key === 'description', `metadata entry ${name} exposes unexpected key ${key}`);
+      for (const value of Object.values(entry)) assert.equal(typeof value, 'string', `metadata entry ${name} value must be a string`);
+    }
+    // Keys are already constrained to version/revision/entries + label/description, so no path/body/secret
+    // fields can ride along. Also check raw text for file-path/body markers (skill descriptions themselves are allowed prose).
+    for (const forbidden of ['SKILL.md', 'interface:', workspaceDirs[0], workspaceDirs[1]]) {
+      assert.ok(!metadataResponse.rawText.includes(forbidden), `metadata response must not expose ${forbidden}`);
+    }
+    console.log(`[e2e] metadata route HTTP 200: ${Object.keys(metadataJson.entries).length} host entries, revision=${metadataJson.revision}`);
+
+    // `pdf` has an embedded snapshot entry and a matching fixture yaml: this checks parity and /pdf insertion.
+    await typeSkillQuery(browser, META_SKILL);
     const options = await browser.waitFor(`(() => {
       const items = Array.from(document.querySelectorAll('[role="option"]')).map((el) => String(el.innerText || '').replace(/\\s+/g, ' ').trim());
       return items.some((text) => text.includes(${JSON.stringify(META_LABEL)}) && text.includes(${JSON.stringify(META_DESCRIPTION)})) ? items : null;
     })()`, { timeoutMs: 10000, label: 'localized /pdf skill option' });
     assert.ok(options.some((text) => text.includes(META_LABEL) && text.includes(META_DESCRIPTION)), 'slash menu must show the localized label and description');
-    const menuDiag = await browser.evaluate(`(() => { const d = window.__DSH_SKILL_DISPLAY_ENRICHMENT__.diagnose(); return { status: d.status, nativeChecked: d.nativeChecked, sourceSeen: d.sourceSeen, candidates: d.candidates }; })()`);
+    const menuDiag = await browser.evaluate(`(() => { const d = window.__DSH_SKILL_DISPLAY_ENRICHMENT__.diagnose(); return { status: d.status, nativeChecked: d.nativeChecked, sourceSeen: d.sourceSeen, candidates: d.candidates, metadataSource: d.metadataSource, hostMetadataCount: d.hostMetadataCount, metadataRevision: d.metadataRevision, lastMetadataError: d.lastMetadataError }; })()`);
     assert.equal(menuDiag.status, 'active');
     assert.equal(menuDiag.nativeChecked, true, 'native-display detection must run on the first non-empty catalog');
     assert.equal(menuDiag.sourceSeen, true);
+    assert.equal(menuDiag.metadataSource, 'host', 'client must merge metadata from the host route');
+    assert.ok(menuDiag.hostMetadataCount >= 2, 'host metadata must include at least the two fixture skills');
+    assert.match(menuDiag.metadataRevision, /^[0-9a-f]{12}$/);
+    assert.equal(menuDiag.lastMetadataError, null);
     console.log(`[e2e] slash menu option: ${options.find((text) => text.includes(META_LABEL))}`);
     await browser.pressKey('Enter', 'Enter', 13);
-    const composerText = await browser.waitFor(`(() => {
+    let composerText = await browser.waitFor(`(() => {
       const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
       const text = inputs.map((el) => el.innerText || '').join(' ').trim();
       return text === '/' + ${JSON.stringify(META_SKILL)} ? text : null;
     })()`, { timeoutMs: 5000, label: 'composer containing /pdf after picking the skill' });
     assert.equal(composerText, '/' + META_SKILL, 'picking the skill must insert its real /skill-id command, not the localized label');
     console.log('[e2e] skill pick inserted /' + META_SKILL);
+
+    // e2e-display-demo is not in the embedded 32-entry snapshot; its label/description can only come from the host yaml.
+    await clearComposer(browser);
+    await typeSkillQuery(browser, DEMO_SKILL);
+    const demoOptions = await browser.waitFor(`(() => {
+      const items = Array.from(document.querySelectorAll('[role="option"]')).map((el) => String(el.innerText || '').replace(/\\s+/g, ' ').trim());
+      return items.some((text) => text.includes(${JSON.stringify(DEMO_LABEL)}) && text.includes(${JSON.stringify(DEMO_DESCRIPTION)})) ? items : null;
+    })()`, { timeoutMs: 10000, label: 'dynamic e2e-display-demo option from host metadata' });
+    assert.ok(demoOptions.some((text) => text.includes(DEMO_LABEL) && text.includes(DEMO_DESCRIPTION)), 'dynamic fixture must show its localized name/description in the real / menu');
+    const dynamicDiag = await readSkillDiagnose(browser);
+    assert.ok(dynamicDiag && !dynamicDiag.diagnoseError, `diagnose failed: ${dynamicDiag && dynamicDiag.diagnoseError}`);
+    assert.equal(dynamicDiag.metadataSource, 'host');
+    assert.ok(dynamicDiag.hostMetadataCount >= 2);
+    assert.ok(dynamicDiag.metadataRevision && /^[0-9a-f]{12}$/.test(dynamicDiag.metadataRevision));
+    assert.ok(dynamicDiag.effectiveMetadataCount > dynamicDiag.metadataCount, 'host-only fixture must extend the embedded metadata set');
+    assert.equal(dynamicDiag.lastMetadataError, null);
+    console.log(`[e2e] dynamic / menu option: ${demoOptions.find((text) => text.includes(DEMO_LABEL))}`);
+    await browser.pressKey('Enter', 'Enter', 13);
+    composerText = await browser.waitFor(`(() => {
+      const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+      const text = inputs.map((el) => el.innerText || '').join(' ').trim();
+      return text === '/' + ${JSON.stringify(DEMO_SKILL)} ? text : null;
+    })()`, { timeoutMs: 5000, label: 'composer containing /e2e-display-demo after picking the dynamic skill' });
+    assert.equal(composerText, '/' + DEMO_SKILL, 'picking the dynamic skill must insert its real /skill-id command');
+    console.log('[e2e] skill pick inserted /' + DEMO_SKILL);
+
+    // Runtime edit: change the fixture yaml, wait past the client's host-metadata TTL, clear and reopen the menu.
+    assert.equal(await browser.evaluate('window.__DSH_E2E_NO_RELOAD__ = "before-edit"; window.__DSH_E2E_NO_RELOAD__'), 'before-edit');
+    const beforeEditDiag = await readSkillDiagnose(browser);
+    const beforeRevision = beforeEditDiag && beforeEditDiag.metadataRevision;
+    const demoYamlPath = join(workspaceDirs[0], '.agents', 'skills', DEMO_SKILL, 'agents', 'openai.yaml');
+    const beforeStat = statSync(demoYamlPath);
+    writeDemoYaml(workspaceDirs, DEMO_LABEL_UPDATED, DEMO_DESCRIPTION_UPDATED);
+    const afterStat = statSync(demoYamlPath);
+    assert.ok(afterStat.size !== beforeStat.size || afterStat.mtimeMs !== beforeStat.mtimeMs, 'fixture openai.yaml must change size or mtime');
+    await sleep(1200); // client TTL is 500ms; also gives the host mtime check time to see the edit
+    await clearComposer(browser);
+    await typeSkillQuery(browser, DEMO_SKILL);
+    const updatedOptions = await browser.waitFor(`(() => {
+      const items = Array.from(document.querySelectorAll('[role="option"]')).map((el) => String(el.innerText || '').replace(/\\s+/g, ' ').trim());
+      return items.some((text) => text.includes(${JSON.stringify(DEMO_LABEL_UPDATED)}) && text.includes(${JSON.stringify(DEMO_DESCRIPTION_UPDATED)})) ? items : null;
+    })()`, { timeoutMs: 10000, label: 'updated e2e-display-demo metadata after editing agents/openai.yaml' });
+    assert.ok(updatedOptions.some((text) => text.includes(DEMO_LABEL_UPDATED) && text.includes(DEMO_DESCRIPTION_UPDATED)), 'edited yaml label/description must appear in the reopened menu');
+    assert.equal(await browser.evaluate('window.__DSH_E2E_NO_RELOAD__'), 'before-edit', 'metadata update must not reload the page');
+    const afterEditDiag = await readSkillDiagnose(browser);
+    assert.equal(afterEditDiag && afterEditDiag.metadataSource, 'host');
+    assert.ok(afterEditDiag.hostMetadataCount >= 2);
+    assert.match(afterEditDiag.metadataRevision, /^[0-9a-f]{12}$/);
+    assert.notEqual(afterEditDiag.metadataRevision, beforeRevision, 'metadata revision must change after editing openai.yaml');
+    assert.equal(afterEditDiag.lastMetadataError, null);
+    console.log(`[e2e] runtime yaml edit reflected without reload: ${updatedOptions.find((text) => text.includes(DEMO_LABEL_UPDATED))}`);
+    await browser.pressKey('Enter', 'Enter', 13);
+    composerText = await browser.waitFor(`(() => {
+      const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+      const text = inputs.map((el) => el.innerText || '').join(' ').trim();
+      return text === '/' + ${JSON.stringify(DEMO_SKILL)} ? text : null;
+    })()`, { timeoutMs: 5000, label: 'composer containing /e2e-display-demo after picking the updated skill' });
+    assert.equal(composerText, '/' + DEMO_SKILL);
+    console.log('[e2e] updated skill pick still inserts /' + DEMO_SKILL);
 
     // ---- plugin console health ----
     const pluginLogs = browser.logs.filter((entry) => /workspace-collapse-all|skill-display-enrichment/.test(entry.text));
