@@ -39,18 +39,29 @@
 | skill-display-enrichment | `dsh-skill-display-enrichment` | [![npm](https://img.shields.io/npm/v/dsh-skill-display-enrichment?color=CB3837&logo=npm)](https://www.npmjs.com/package/dsh-skill-display-enrichment) |
 
 Both packages live on npm under the MIT license. To stay on a specific release, add the
-version to the name, for example `dsh-workspace-collapse-all@0.1.6`.
+version to the name, for example `dsh-workspace-collapse-all@0.1.6` or
+`dsh-skill-display-enrichment@0.4.4`.
+
+DSH installs plugins with pnpm 11, whose default `minimumReleaseAge` is one day. Right after
+a release, a bare package name can therefore resolve to the previous version; pin the exact
+version (for example `dsh-workspace-collapse-all@0.1.6`) to install the new release immediately.
+Once it is older than a day, the bare name resolves to it as usual.
 
 **If you install from the mainland China mirror:** it can trail npm by minutes to hours, and
 its "latest" may still point at an older release. When you need the newest version, switch
 the install source to the official registry, or pin the version explicitly.
 
-**Terminal users** can install the same package with the `dsh` CLI:
+**Terminal users** running the Web profile from the `dsh` CLI can install the same packages.
+Replace `web` with the profile you use:
 
 ```sh
-dsh plugin --profile desktop add dsh-workspace-collapse-all
-dsh plugin --profile desktop add dsh-skill-display-enrichment
+dsh plugin --profile web add dsh-workspace-collapse-all
+dsh plugin --profile web add dsh-skill-display-enrichment
 ```
+
+The `desktop` profile is reserved for the DeepSeek Harness desktop app: install there through
+Settings → Plugins → Add plugin (or fully quit Desktop and use the CLI bundled with the app).
+These are Web UI plugins; they do not render in the `headless` profile.
 
 ## Using the plugins
 
