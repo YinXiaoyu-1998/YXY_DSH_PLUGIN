@@ -160,7 +160,27 @@ async function focusComposer(browser) {
 async function typeSkillQuery(browser, name) {
   assert.equal(await focusComposer(browser), true, 'could not focus the composer contenteditable');
   await browser.pressKey('/', 'Slash', 191, { text: '/' });
+  // Let React commit the trigger character before inserting the query; sending both CDP input
+  // events back-to-back can race on Linux/CI and drop the slash before the menu opens.
+  try {
+    await browser.waitFor(`(() => {
+      const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+      return inputs.some((el) => (el.innerText || '').trim() === '/');
+    })()`, { timeoutMs: 3000, label: 'slash trigger in composer' });
+  } catch {
+    await focusComposer(browser);
+    await browser.insertText('/');
+    await browser.waitFor(`(() => {
+      const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+      return inputs.some((el) => (el.innerText || '').trim() === '/');
+    })()`, { timeoutMs: 5000, label: 'slash trigger inserted into composer' });
+  }
   await browser.insertText(name);
+  await browser.waitFor(`(() => {
+    const inputs = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter((el) => el.getBoundingClientRect().width > 0);
+    const text = inputs.map((el) => el.innerText || '').join('').trim();
+    return text === '/' + ${JSON.stringify(name)} ? text : '';
+  })()`, { timeoutMs: 5000, label: 'skill query text in composer' });
 }
 
 async function readSkillDiagnose(browser) {
