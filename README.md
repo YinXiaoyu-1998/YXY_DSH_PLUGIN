@@ -79,9 +79,11 @@ The button sits at the bottom of the sidebar, above your avatar, next to the Rem
 
 ### skill-display-enrichment
 
-The `/` menu in the composer shows localized names and short descriptions for the skills
-this release covers; the text comes from each skill's `agents/openai.yaml`. Rows read as a
-localized name plus a short summary instead of a bare id.
+The `/` menu in the composer shows localized names and short descriptions read from each
+skill's `agents/openai.yaml` at runtime, so newly added or edited skills appear without
+republishing the plugin. Rows read as a localized name plus a short summary instead of a
+bare id. When the Host metadata route is unavailable (for example on an older DSH or a
+non-owner remote client), the plugin falls back to its built-in snapshot.
 
 - Choosing a row still inserts the real command, such as `/skill-name`.
 - If a DSH release starts showing display names itself, this plugin steps aside and the

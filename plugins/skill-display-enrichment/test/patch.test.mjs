@@ -132,7 +132,7 @@ const fourth = context([fourSource]);
 four.apply(fourth.ctx);
 const fourDiagnostic = diagnostics();
 assert.equal(fourDiagnostic.dshVersion, "0.4.0-rc.2");
-assert.equal(fourDiagnostic.version, "0.4.3");
+assert.equal(fourDiagnostic.version, "0.4.4");
 assert.equal(fourDiagnostic.adapter, "input-trigger-source-wrap");
 assert.equal(fourDiagnostic.adapterReady, true);
 assert.equal(fourDiagnostic.status, "active");
@@ -233,4 +233,223 @@ assert.equal(diagnostics().dshVersion, "unknown");
 assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "waiting");
 for (const dispose of unknownContext.disposers) dispose();
 
+// Dynamic host metadata: fetch relative to document.baseURI, merge over the
+// embedded snapshot, refetch after the short TTL, and fall back on errors.
+globalThis.window.__DSH_BOOT__ = { release: { version: "0.4.0-rc.2" } };
+const realNow = Date.now;
+const realDocument = globalThis.document;
+const realWindowFetch = globalThis.window.fetch;
+let fakeNow = 1000;
+Date.now = () => fakeNow;
+try {
+  globalThis.document = { baseURI: "dsh-app://app/" };
+  let fetchCalls = 0;
+  let lastUrl = null;
+  let lastInit = null;
+  let payload = {
+    version: 1,
+    revision: "abc123abc123",
+    entries: {
+      "storytelling-dialogue": { label: "宿主标签", description: "宿主描述" },
+      "e2e-display-demo": { label: "演示技能", description: "宿主新技能" }
+    }
+  };
+  globalThis.window.fetch = async (url, init) => {
+    fetchCalls += 1;
+    lastUrl = String(url);
+    lastInit = init;
+    return { ok: true, status: 200, json: async () => payload };
+  };
+
+  const hostExports = freshExports();
+  const hostSource = {
+    trigger: "/",
+    name: "skill",
+    candidates: async () => [
+      { name: "storytelling-dialogue", description: "original English" },
+      { name: "e2e-display-demo", description: "original host skill" },
+      { name: "unknown-skill", description: "Leave me alone" }
+    ]
+  };
+  const hostCtx = context([hostSource]);
+  hostExports.apply(hostCtx.ctx);
+  const beforeHost = diagnostics();
+  assert.equal(beforeHost.metadataSource, "embedded");
+  assert.equal(beforeHost.hostMetadataCount, 0);
+  assert.equal(beforeHost.embeddedMetadataCount, 32);
+  assert.equal(beforeHost.effectiveMetadataCount, 32);
+  assert.equal(beforeHost.metadataRevision, null);
+  assert.equal(beforeHost.lastMetadataError, null);
+
+  const hostItems = await hostSource.candidates({ sessionId: "session/with space" }, { query: "story" });
+  assert.equal(fetchCalls, 1);
+  assert.equal(
+    lastUrl,
+    new URL("__dsh-skill-display-enrichment/metadata?sessionId=session%2Fwith%20space", "dsh-app://app/").toString()
+  );
+  assert.equal(lastInit.credentials, "same-origin");
+  assert.equal(lastInit.cache, "no-store");
+  assert.equal(lastInit.headers.accept, "application/json");
+  assert.equal(hostItems[0].label, "宿主标签");
+  assert.equal(hostItems[0].description, "宿主描述");
+  assert.equal(hostItems[1].label, "演示技能");
+  assert.equal(hostItems[1].description, "宿主新技能");
+  assert.equal(hostItems[2].label, undefined);
+  assert.equal(hostItems[2].description, "Leave me alone");
+  const afterHost = diagnostics();
+  assert.equal(afterHost.metadataSource, "host");
+  assert.equal(afterHost.hostMetadataCount, 2);
+  assert.equal(afterHost.embeddedMetadataCount, 32);
+  assert.equal(afterHost.effectiveMetadataCount, 33);
+  assert.equal(afterHost.metadataRevision, "abc123abc123");
+  assert.equal(afterHost.lastMetadataError, null);
+  assert.equal(afterHost.metadataCount, 32, "metadataCount remains the embedded count");
+
+  await hostSource.candidates({ sessionId: "session/with space" }, { query: "story" });
+  assert.equal(fetchCalls, 1, "within TTL uses the cached host metadata");
+
+  fakeNow += 501;
+  payload = {
+    version: 1,
+    revision: "def456def456",
+    entries: {
+      "storytelling-dialogue": { description: "只更新描述" },
+      "e2e-display-demo": { label: "新演示", description: "新描述" }
+    }
+  };
+  const updatedItems = await hostSource.candidates({ sessionId: "session/with space" }, { query: "story" });
+  assert.equal(fetchCalls, 2, "after TTL revalidates the host metadata");
+  assert.equal(updatedItems[0].label, "Storytelling · 对白与潜台词", "host partial entry keeps embedded label");
+  assert.equal(updatedItems[0].description, "只更新描述");
+  assert.equal(updatedItems[1].label, "新演示");
+  assert.equal(diagnostics().metadataRevision, "def456def456");
+
+  await hostSource.candidates({ sessionId: "another-session" }, { query: "story" });
+  assert.equal(fetchCalls, 3, "a different session fetches immediately");
+  assert.match(lastUrl, /another-session/);
+
+  fakeNow += 501;
+  globalThis.window.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const fallbackItems = await hostSource.candidates({ sessionId: "another-session" }, { query: "story" });
+  assert.equal(fetchCalls, 4);
+  assert.equal(fallbackItems[0].label, "Storytelling · 对白与潜台词");
+  assert.match(fallbackItems[0].description, /改善生硬/);
+  assert.equal(fallbackItems[1].label, undefined);
+  assert.equal(fallbackItems[1].description, "original host skill");
+  const failedHost = diagnostics();
+  assert.equal(failedHost.metadataSource, "embedded");
+  assert.equal(failedHost.hostMetadataCount, 0);
+  assert.equal(failedHost.effectiveMetadataCount, 32);
+  assert.equal(failedHost.metadataRevision, null);
+  assert.match(failedHost.lastMetadataError, /HTTP 404/);
+
+  fakeNow += 501;
+  globalThis.window.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ version: 1, revision: "bad", entries: [] })
+  });
+  const malformedItems = await hostSource.candidates({ sessionId: "another-session" }, { query: "story" });
+  assert.equal(malformedItems[0].label, "Storytelling · 对白与潜台词");
+  assert.equal(diagnostics().metadataSource, "embedded");
+  assert.match(diagnostics().lastMetadataError, /invalid metadata entries/);
+
+  // Missing session id: no request, embedded labels still work.
+  let noSessionCalls = 0;
+  globalThis.window.fetch = async () => {
+    noSessionCalls += 1;
+    return { ok: true, status: 200, json: async () => payload };
+  };
+  const noSession = freshExports();
+  const noSessionSource = {
+    trigger: "/",
+    name: "skill",
+    candidates: async () => [{ name: "storytelling-dialogue", description: "original" }]
+  };
+  const noSessionCtx = context([noSessionSource]);
+  noSession.apply(noSessionCtx.ctx);
+  const noSessionItems = await noSessionSource.candidates({}, {});
+  assert.equal(noSessionCalls, 0);
+  assert.equal(noSessionItems[0].label, "Storytelling · 对白与潜台词");
+  assert.equal(diagnostics().metadataSource, "embedded");
+  assert.match(diagnostics().lastMetadataError, /session id unavailable/);
+  for (const dispose of noSessionCtx.disposers) dispose();
+
+  // Absent document: fail soft to the embedded snapshot.
+  delete globalThis.document;
+  delete globalThis.window.document;
+  globalThis.window.fetch = async () => {
+    throw new Error("fetch must not run without document.baseURI");
+  };
+  const noDocument = freshExports();
+  const noDocumentSource = {
+    trigger: "/",
+    name: "skill",
+    candidates: async () => [{ name: "storytelling-dialogue", description: "original" }]
+  };
+  const noDocumentCtx = context([noDocumentSource]);
+  noDocument.apply(noDocumentCtx.ctx);
+  const noDocumentItems = await noDocumentSource.candidates({ sessionId: "s1" }, {});
+  assert.equal(noDocumentItems[0].label, "Storytelling · 对白与潜台词");
+  assert.equal(diagnostics().metadataSource, "embedded");
+  assert.match(diagnostics().lastMetadataError, /document baseURI unavailable/);
+  for (const dispose of noDocumentCtx.disposers) dispose();
+
+  // Absent fetch: fail soft without throwing.
+  globalThis.document = { baseURI: "dsh-app://app/" };
+  const savedFetch = globalThis.fetch;
+  try {
+    delete globalThis.fetch;
+    delete globalThis.window.fetch;
+    const noFetch = freshExports();
+    const noFetchSource = {
+      trigger: "/",
+      name: "skill",
+      candidates: async () => [{ name: "storytelling-dialogue", description: "original" }]
+    };
+    const noFetchCtx = context([noFetchSource]);
+    noFetch.apply(noFetchCtx.ctx);
+    const noFetchItems = await noFetchSource.candidates({ sessionId: "s1" }, {});
+    assert.equal(noFetchItems[0].label, "Storytelling · 对白与潜台词");
+    assert.equal(diagnostics().metadataSource, "embedded");
+    assert.match(diagnostics().lastMetadataError, /fetch unavailable/);
+    for (const dispose of noFetchCtx.disposers) dispose();
+  } finally {
+    if (savedFetch !== undefined) globalThis.fetch = savedFetch;
+  }
+
+  // Native menu metadata: no host request is made and the original items stay.
+  let nativeFetchCalls = 0;
+  globalThis.window.fetch = async () => {
+    nativeFetchCalls += 1;
+    return { ok: true, status: 200, json: async () => payload };
+  };
+  const nativeExports = freshExports();
+  const nativeMetaSource = {
+    trigger: "/",
+    name: "skill",
+    candidates: async () => [{ name: "storytelling-dialogue", label: "Native label", description: "Native description" }]
+  };
+  const nativeMetaCtx = context([nativeMetaSource]);
+  nativeExports.apply(nativeMetaCtx.ctx);
+  const nativeMetaItems = await nativeMetaSource.candidates({ sessionId: "s1" }, {});
+  assert.equal(nativeFetchCalls, 0);
+  assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "native");
+  assert.equal(nativeMetaItems[0].label, "Native label");
+  for (const dispose of nativeMetaCtx.disposers) dispose();
+
+  for (const dispose of hostCtx.disposers) dispose();
+} finally {
+  Date.now = realNow;
+  if (realDocument === undefined) delete globalThis.document;
+  else globalThis.document = realDocument;
+  if (realWindowFetch === undefined) delete globalThis.window.fetch;
+  else globalThis.window.fetch = realWindowFetch;
+  delete globalThis.window.document;
+}
+
 console.log("patch test passed");
+
