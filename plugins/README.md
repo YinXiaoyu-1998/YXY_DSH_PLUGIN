@@ -12,20 +12,34 @@ The directory name and package name do not have to be identical, but keeping the
 
 ## Distribution
 
-Plugins are published to npm and installed by package name
-(`dsh plugin --profile <profile> add dsh-<purpose>`). A local directory install
-is for development only: it links the checkout instead of the packed tarball,
-so it does not prove the published file list is complete.
+Plugins are published to npm by GitHub Actions using npm Trusted Publishing
+(OIDC) after changes merge to `main`, and installed by package name
+(`dsh plugin --profile <profile> add dsh-<purpose>`). The workflow is
+`.github/workflows/publish.yml`; setup and release details are in
+[docs/releasing.md](../docs/releasing.md). A local directory install is for
+development only: it links the checkout instead of the packed tarball, so it
+does not prove the published file list is complete.
 
 Publishing checklist:
 
 - `private` absent, `license` set, `LICENSE` copied into the plugin directory;
 - `publishConfig.registry` pinned to `https://registry.npmjs.org` (this machine's
-  default registry is a read-only mirror, which cannot accept a publish);
+  default registry is a read-only mirror, which cannot accept a publish) and
+  `publishConfig.access` set to `public`;
 - `files` covers every runtime file, plus `LICENSE`, `locale/*.json`, `icon.svg`;
 - run `npm test`, then `npm pack --dry-run` and check the file list;
-- `npm publish`, then verify by installing the package name in a throwaway profile;
+- bump the plugin's `version`, merge it to `main`, and let the publish workflow
+  release only versions that are not already on npm;
+- verify the release with `npm view <package>@<version> version --registry=https://registry.npmjs.org`,
+  then install the package name in a throwaway profile;
 - published versions are immutable: bump `version` for any change.
+
+Never store an `NPM_TOKEN` secret for releases. `node scripts/publish.mjs --dry-run`
+previews which versions the workflow would publish; the script refuses to publish
+outside GitHub Actions. For a new package, see step 8 of
+[docs/adding-a-plugin.md](../docs/adding-a-plugin.md): publish the first version
+manually, add its npm Trusted Publisher, and complete the first trusted release
+within two days.
 
 ## Required files
 
@@ -50,6 +64,7 @@ Publishing checklist:
 5. Add unit tests and a probe-profile integration note.
 6. Update the root README and README.zh plugin table.
 7. Keep secrets, tokens, and machine-specific absolute paths out of the repository.
+8. Bootstrap the first publish manually, then configure its npm Trusted Publisher as described in [docs/releasing.md](../docs/releasing.md).
 
 ## Current plugins
 

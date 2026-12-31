@@ -5,7 +5,7 @@
   "description": "A collection of DeepSeek Harness plugins by Yin Xiaoyu.",
   "type": "module",
   "scripts": {
-    "test": "node scripts/test-all.mjs"
+    "test": "node scripts/test-all.mjs && node --test scripts/publish.test.mjs"
   },
   "license": "MIT"
 }

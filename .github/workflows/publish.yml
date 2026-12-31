@@ -1,0 +1,38 @@
+name: publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/*/package.json"
+      - "scripts/publish.mjs"
+      - "scripts/publish.test.mjs"
+      - ".github/workflows/publish.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - name: Run tests
+        run: npm test
+      - name: Publish unpublished plugin versions
+        run: node scripts/publish.mjs
