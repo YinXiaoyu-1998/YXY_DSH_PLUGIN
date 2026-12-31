@@ -138,7 +138,7 @@ window.__ModuleLoader__.load({
 };
     const BUILD = {
   "plugin": "dsh-skill-display-enrichment",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "builtAt": "2026-10-20T05:05:10.207Z",
   "metadataHash": "4439d703fabd",
   "metadataCount": 32
@@ -246,7 +246,7 @@ window.__ModuleLoader__.load({
         "DSH " + dshVersion() + "; " + c.metadataCount + " labels"
       );
       if (dshVersion() !== "unknown" && dshVersion().indexOf("0.2.") !== 0) {
-        log("note: this build targets DSH 0.2.x; running " + dshVersion() + " - verify the menu shape");
+        log("note: this build targets DSH 0.2.x-0.4.x; running " + dshVersion() + " - verify the menu shape");
       }
       publish(service);
 
