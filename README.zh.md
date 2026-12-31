@@ -39,17 +39,23 @@
 | skill-display-enrichment | `dsh-skill-display-enrichment` | [![npm](https://img.shields.io/npm/v/dsh-skill-display-enrichment?color=CB3837&logo=npm)](https://www.npmjs.com/package/dsh-skill-display-enrichment) |
 
 两个包都在 npm 上，MIT 许可。想固定某个版本，在包名后面加版本号即可，例如
-`dsh-workspace-collapse-all@0.1.6`。
+`dsh-workspace-collapse-all@0.1.6` 或 `dsh-skill-display-enrichment@0.4.4`。
+
+DSH 通过 pnpm 11 安装插件，而 pnpm 11 默认的 `minimumReleaseAge` 是一天。刚发布的版本如果
+只填裸包名，可能解析到上一个版本；想立刻装上新版本，请写死完整版本号（例如
+`dsh-workspace-collapse-all@0.1.6`）。发布超过一天后，裸包名就会正常解析到最新版。
 
 **用中国大陆镜像源安装时注意：** 镜像可能比 npm 慢几分钟到几小时，它的“最新版”也可能
 仍指向旧版本。需要最新版时，把安装源切到官方源，或者直接写死版本号。
 
-**习惯用终端**的话，用 `dsh` 命令装同样的包：
+**习惯用终端**（用 `dsh` CLI 启动 Web profile）的话，可以装同样的包；把 `web` 换成你实际使用的 profile：
 
 ```sh
-dsh plugin --profile desktop add dsh-workspace-collapse-all
-dsh plugin --profile desktop add dsh-skill-display-enrichment
+dsh plugin --profile web add dsh-workspace-collapse-all
+dsh plugin --profile web add dsh-skill-display-enrichment
 ```
+
+桌面 App 的 `desktop` profile 由 Electron 独占管理：请在应用内通过「设置 → 插件 → 添加插件」安装（或完全退出桌面 App 后使用 App 自带的 CLI）。这两个都是 Web UI 插件，`headless` profile 不会渲染它们。
 
 ## 怎么用
 

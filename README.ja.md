@@ -39,18 +39,25 @@
 | skill-display-enrichment | `dsh-skill-display-enrichment` | [![npm](https://img.shields.io/npm/v/dsh-skill-display-enrichment?color=CB3837&logo=npm)](https://www.npmjs.com/package/dsh-skill-display-enrichment) |
 
 どちらも npm 上の MIT ライセンスのパッケージです。特定のリリースに固定したい場合は、
-`dsh-workspace-collapse-all@0.1.6` のようにバージョンを付けます。
+`dsh-workspace-collapse-all@0.1.6` や `dsh-skill-display-enrichment@0.4.4` のようにバージョンを付けます。
+
+DSH はプラグインのインストールに pnpm 11 を使い、pnpm 11 の `minimumReleaseAge` は既定で 1 日です。
+リリース直後はパッケージ名だけだと前のバージョンに解決されることがあるため、すぐに新しい版を入れたい場合は
+`dsh-workspace-collapse-all@0.1.6` のようにバージョンを明示してください。1 日経過すればパッケージ名だけで
+最新版に解決されます。
 
 **中国大陸のミラーを使う場合:** ミラーは npm より数分から数時間遅れることがあり、
 「最新」が古いリリースを指したままの場合もあります。最新版が必要なときはインストール元を
 公式レジストリに切り替えるか、バージョンを明示してください。
 
-**ターミナルを使う場合**は `dsh` コマンドでも同じパッケージをインストールできます:
+**ターミナルを使う場合**（`dsh` CLI で Web プロファイルを起動する場合）は、同じパッケージを次のようにインストールできます。`web` は実際に使うプロファイル名に置き換えてください:
 
 ```sh
-dsh plugin --profile desktop add dsh-workspace-collapse-all
-dsh plugin --profile desktop add dsh-skill-display-enrichment
+dsh plugin --profile web add dsh-workspace-collapse-all
+dsh plugin --profile web add dsh-skill-display-enrichment
 ```
+
+デスクトップアプリの `desktop` プロファイルは Electron 専用です。アプリ内の**設定 → プラグイン → プラグインを追加**からインストールしてください（またはデスクトップアプリを完全に終了して、アプリ同梱の CLI を使います）。これらは Web UI プラグインなので、`headless` プロファイルでは表示されません。
 
 ## 使い方
 
