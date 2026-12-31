@@ -39,7 +39,7 @@
 | skill-display-enrichment | `dsh-skill-display-enrichment` | [![npm](https://img.shields.io/npm/v/dsh-skill-display-enrichment?color=CB3837&logo=npm)](https://www.npmjs.com/package/dsh-skill-display-enrichment) |
 
 两个包都在 npm 上，MIT 许可。想固定某个版本，在包名后面加版本号即可，例如
-`dsh-workspace-collapse-all@0.1.4`。
+`dsh-workspace-collapse-all@0.1.5`。
 
 **用中国大陆镜像源安装时注意：** 镜像可能比 npm 慢几分钟到几小时，它的“最新版”也可能
 仍指向旧版本。需要最新版时，把安装源切到官方源，或者直接写死版本号。
@@ -74,8 +74,8 @@ dsh plugin --profile desktop add dsh-skill-display-enrichment
 
 ## 兼容性
 
-这两个插件面向 **DSH 0.2.x**。以后 DSH 更新可能改掉插件依赖的界面结构，遇到这种情况它们
-只会安静地失效，而不会把界面弄坏：
+这两个插件支持 **DSH 0.2.x 到 0.4.x**，已在 **DSH 0.4.0-rc.2** 上验证。
+以后 DSH 更新可能改掉插件依赖的界面结构，遇到这种情况它们只会安静地失效，而不会把界面弄坏：
 
 - `workspace-collapse-all` 会禁用按钮，或者提示切换失败；
 - `skill-display-enrichment` 会保持 DSH 原生的菜单表现，并在控制台留一条警告。

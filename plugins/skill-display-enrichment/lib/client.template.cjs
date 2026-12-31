@@ -111,7 +111,7 @@ window.__ModuleLoader__.load({
         "DSH " + dshVersion() + "; " + c.metadataCount + " labels"
       );
       if (dshVersion() !== "unknown" && dshVersion().indexOf("0.2.") !== 0) {
-        log("note: this build targets DSH 0.2.x; running " + dshVersion() + " - verify the menu shape");
+        log("note: this build targets DSH 0.2.x-0.4.x; running " + dshVersion() + " - verify the menu shape");
       }
       publish(service);
 

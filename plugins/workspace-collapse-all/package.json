@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-collapse-all",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Collapse or expand every workspace group in the DSH sidebar from one persistent entry above the account row.",
   "repository": {
     "type": "git",
@@ -51,7 +51,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.0",
-    "@deepseek-ai/dsh-client-ui-sidebar": ">=0.2.0-rc.1 <0.3.0"
+    "@deepseek-ai/dsh-client-ui-sidebar": ">=0.2.0-rc.1 <0.5.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

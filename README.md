@@ -39,7 +39,7 @@
 | skill-display-enrichment | `dsh-skill-display-enrichment` | [![npm](https://img.shields.io/npm/v/dsh-skill-display-enrichment?color=CB3837&logo=npm)](https://www.npmjs.com/package/dsh-skill-display-enrichment) |
 
 Both packages live on npm under the MIT license. To stay on a specific release, add the
-version to the name, for example `dsh-workspace-collapse-all@0.1.4`.
+version to the name, for example `dsh-workspace-collapse-all@0.1.5`.
 
 **If you install from the mainland China mirror:** it can trail npm by minutes to hours, and
 its "latest" may still point at an older release. When you need the newest version, switch
@@ -78,8 +78,9 @@ localized name plus a short summary instead of a bare id.
 
 ## Compatibility
 
-These plugins are built for **DSH 0.2.x**. A future DSH update can change the parts of the
-app they attach to; when that happens they stay quiet rather than breaking the UI:
+These plugins support **DSH 0.2.x through 0.4.x**, and are verified on **DSH 0.4.0-rc.2**.
+A future DSH update can change the parts of the app they attach to; when that happens they
+stay quiet rather than breaking the UI:
 
 - `workspace-collapse-all` disables its button, or reports that the switch failed.
 - `skill-display-enrichment` leaves the menu as DSH renders it and logs a warning.

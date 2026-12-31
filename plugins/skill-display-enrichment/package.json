@@ -1,6 +1,6 @@
 {
   "name": "dsh-skill-display-enrichment",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Use agents/openai.yaml display_name and short_description in the DSH skill menu, with compatibility diagnostics.",
   "repository": {
     "type": "git",
@@ -51,8 +51,8 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.0",
-    "@deepseek-ai/dsh-client-ui-input-trigger": ">=0.2.0-rc.1 <0.3.0",
-    "@deepseek-ai/dsh-client-ui-skill": ">=0.2.0-rc.1 <0.3.0"
+    "@deepseek-ai/dsh-client-ui-input-trigger": ">=0.2.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-client-ui-skill": ">=0.2.0-rc.1 <0.5.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-client-ui-input-trigger": {

@@ -28,7 +28,7 @@ dsh-skill-display-enrichment
 ```
 
 安装后重启 DSH 或重新加载插件列表。想固定版本就在包名后加版本号，例如
-`dsh-skill-display-enrichment@0.4.0`。用中国大陆镜像源安装时，镜像可能比 npm 慢，需要最新版
+`dsh-skill-display-enrichment@0.4.2`。用中国大陆镜像源安装时，镜像可能比 npm 慢，需要最新版
 请把安装源切到官方源。
 
 ## 开启 / 关闭
