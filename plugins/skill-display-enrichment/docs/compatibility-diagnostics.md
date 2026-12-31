@@ -25,14 +25,14 @@ Only active changes visible behavior. native and inactive are intentional no-ops
 
 One line at startup:
 
-    [skill-display-enrichment] v0.4.0 loaded (build 2026-10-20T05:05:10.207Z, hash 4439d703fabd); DSH 0.2.1-rc.2; 32 labels
+    [skill-display-enrichment] v0.4.3 loaded (build 2026-10-20T05:05:10.207Z, hash 4439d703fabd); DSH 0.4.0-rc.2; 32 labels
 
 The fields are:
 
 - plugin version
 - build timestamp (UTC ISO)
 - metadata hash (first 12 hex chars of SHA-256 over the generated metadata JSON)
-- DSH boot version from window.__DSH_BOOT__.version (or unknown)
+- DSH boot version from window.__DSH_BOOT__.release.version, falling back to the legacy boot.version / boot.dshVersion, or unknown
 - number of embedded labels
 - number of labels
 
@@ -55,10 +55,13 @@ It returns a JSON string with:
 
     {
       "plugin": "dsh-skill-display-enrichment",
-      "version": "0.4.0",
+      "version": "0.4.3",
       "builtAt": "2026-10-20T05:05:10.207Z",
       "metadataHash": "4439d703fabd",
-      "dshVersion": "0.2.1-rc.2",
+      "dshVersion": "0.4.0-rc.2",
+      "adapter": "input-trigger-source-wrap",
+      "adapterSurface": "inputTriggers.live.sources",
+      "adapterReady": true,
       "status": "active",
       "nativeSupport": false,
       "nativeChecked": true,
@@ -70,6 +73,18 @@ It returns a JSON string with:
     }
 
 diagnose() returns the same data as an object; build returns the generated build-info object.
+
+## Host adapter
+
+The single non-public host surface this plugin uses is `ctx.inputTriggers.live.sources` and the existing `/skill` source's `candidates()` method. It is isolated in `HOST_ADAPTER` (name `input-trigger-source-wrap`):
+
+- `probe(service)` checks that the service, `live`, and the `sources` array exist, without assuming anything else.
+- `findSkillSource(service)` locates the source with `trigger: "/"` and `name: "skill"`.
+- `wrapSkillSource(source, hooks)` installs the candidates wrapper, maps embedded metadata, detects native display metadata, and returns an idempotent `restore()`.
+- A source without `candidates()` leaves the plugin inactive instead of retrying forever.
+- The report exposes `adapter`, `adapterSurface`, and `adapterReady` so a host-shape change is visible in one call.
+
+If a future DSH exposes official display metadata or a candidate-decorator API, add an adapter implementation for it and prefer it in `apply()`; keep the current adapter as the fallback for older hosts.
 
 ## Native support detection
 
@@ -105,7 +120,7 @@ In all failure paths, the menu continues to work with the host's own name/descri
 
 ## Verification
 
-- node test/patch.test.mjs covers active, native, late-source, and dispose paths.
+- node test/patch.test.mjs covers active, native, late-source, dispose, DSH 0.4 release boots, legacy boots, missing/malformed service shapes, and source-without-candidates paths.
 - In a live Web profile, open DevTools and run:
       window.__DSH_SKILL_DISPLAY_ENRICHMENT__.report()
 - Confirm the startup line and the status match the visible menu behavior.

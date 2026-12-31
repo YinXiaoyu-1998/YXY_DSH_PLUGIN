@@ -31,12 +31,21 @@ dsh-workspace-collapse-all
 
 安装后重启 DSH 或重新加载插件列表；如果按钮没出现，刷新一次页面（⌘R）。
 
-想固定版本就在包名后加版本号，例如 `dsh-workspace-collapse-all@0.1.5`。
+想固定版本就在包名后加版本号，例如 `dsh-workspace-collapse-all@0.1.6`。
 用中国大陆镜像源安装时，镜像可能比 npm 慢、最新版指向旧版本，需要最新版请把安装源切到官方源。
 
 ## 卸载 / 停用
 
 在 **设置 → 插件** 里停用或移除本插件即可；停用后按钮消失，侧栏恢复原状。
+
+## 兼容性与适配层
+
+按钮本身注册在公开的 `sidebar.footer.action` 插槽上。DSH 0.4.0-rc.2 还没有公开“展开/收起工作区组”的 API（工作区组的展开状态在 ui-workspace 的私有 store 中），所以插件通过两层适配器工作：
+
+1. 如果未来的 DSH 在 `ctx.uiWorkspace` 上提供 `getWorkspaceGroups()` / `setGroupExpanded()`，优先走官方 API；
+2. 否则走 DOM 回退：读取工作区列表区域（`[data-sidebar-list-area]`）中 `data-row-key="workspace:..."` 的行，按 `aria-expanded` 判断方向并点击行本身，让 DSH 自己完成动画、嵌套展开和持久化。
+
+所有 DOM 依赖都集中在 `lib/client.cjs` 的 `createDomWorkspaceAdapter` 中，上层动作、状态和 UI 不直接查询 DOM。如果某个 DSH 版本改了这些属性，适配器会报告不可用或 `no-effect`，按钮不会乱点。
 
 ## 已知限制
 
@@ -48,11 +57,13 @@ dsh-workspace-collapse-all
 
 ## 出问题时
 
-在页面控制台运行下面这行，可以看到插件当前状态、最近一次动作和工作区统计：
+在页面控制台运行下面这行，可以看到插件当前状态、DSH 版本、适配器诊断、最近一次动作和工作区统计：
 
 ```js
 window.__DSH_WORKSPACE_COLLAPSE_ALL__.report()
 ```
 
-`summary.total` 为 0 表示当前视图没有可操作的工作区；`lastError` 是 `no-effect` 表示点了没
-有任何变化（通常是 DSH 版本改了结构），把这段输出发给维护者即可。
+- `summary.total` 为 0 表示当前视图没有可操作的工作区；
+- `dshVersion` 来自 `window.__DSH_BOOT__.release.version`（兼容旧版的 `version` / `dshVersion` 字段）；
+- `adapter` 包含适配器名称/类型、是否找到列表区域、当前行数与展开数以及回退用的是哪些选择器；
+- `lastError` 是 `no-effect` 表示点了没有任何变化（通常是 DSH 版本改了结构），是 `list-area-missing` 表示找不到列表区域，把这段输出发给维护者即可。

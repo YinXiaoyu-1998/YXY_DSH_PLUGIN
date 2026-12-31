@@ -26,7 +26,13 @@ const exports = loaded.factory(() => {
 assert.equal(exports.inject[0], "inputTriggers");
 assert.equal(typeof exports.apply, "function");
 
-function context(sources) {
+function freshExports() {
+  return loaded.factory(() => {
+    throw new Error("unexpected require");
+  });
+}
+
+function context(sources, extra = {}) {
   const disposers = [];
   return {
     disposers,
@@ -34,9 +40,14 @@ function context(sources) {
       inputTriggers: { live: { sources } },
       effect(fn) {
         disposers.push(fn());
-      }
+      },
+      ...extra
     }
   };
+}
+
+function diagnostics() {
+  return globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.diagnose();
 }
 
 const originalItems = [
@@ -51,8 +62,11 @@ const source = {
 const first = context([source]);
 exports.apply(first.ctx);
 assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "active");
-const diagnostic = globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.diagnose();
+const diagnostic = diagnostics();
 assert.equal(diagnostic.dshVersion, "0.2.1-rc.2");
+assert.equal(diagnostic.adapter, "input-trigger-source-wrap");
+assert.equal(diagnostic.adapterSurface, "inputTriggers.live.sources");
+assert.equal(diagnostic.adapterReady, true);
 assert.equal(diagnostic.sourceSeen, true);
 assert.equal(diagnostic.candidates, "function");
 assert.ok(diagnostic.metadataCount >= 13);
@@ -81,6 +95,8 @@ const second = context([nativeSource]);
 exports.apply(second.ctx);
 const nativeItems = await nativeSource.candidates({}, { query: "story" });
 assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "native");
+assert.equal(diagnostics().nativeSupport, true);
+assert.equal(diagnostics().patched, false);
 assert.equal(nativeItems[0].label, "Native label");
 assert.equal(nativeItems[0].description, "Native description");
 for (const dispose of second.disposers) dispose();
@@ -98,5 +114,123 @@ third.ctx.inputTriggers.live.sources.push(lateSource);
 await new Promise((resolve) => setTimeout(resolve, 150));
 assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "active");
 for (const dispose of third.disposers) dispose();
+
+// DSH 0.4 carries the release version at boot.release.version.
+globalThis.window.__DSH_BOOT__ = {
+  rev: "boot-rev",
+  release: { version: "0.4.0-rc.2", commit: "abc123" },
+  entries: [],
+  batches: []
+};
+const four = freshExports();
+const fourSource = {
+  trigger: "/",
+  name: "skill",
+  candidates: async () => originalItems
+};
+const fourth = context([fourSource]);
+four.apply(fourth.ctx);
+const fourDiagnostic = diagnostics();
+assert.equal(fourDiagnostic.dshVersion, "0.4.0-rc.2");
+assert.equal(fourDiagnostic.version, "0.4.3");
+assert.equal(fourDiagnostic.adapter, "input-trigger-source-wrap");
+assert.equal(fourDiagnostic.adapterReady, true);
+assert.equal(fourDiagnostic.status, "active");
+assert.match(JSON.parse(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.report()).dshVersion, /0\.4\.0-rc\.2/);
+const fourItems = await fourSource.candidates({}, { query: "story" });
+assert.equal(fourItems[0].label, "Storytelling · 对白与潜台词");
+for (const dispose of fourth.disposers) dispose();
+assert.equal(diagnostics().status, "disposed");
+const restoredFour = await fourSource.candidates({}, { query: "story" });
+assert.equal(restoredFour[0].label, undefined);
+
+// Legacy boot.version and boot.dshVersion remain readable.
+globalThis.window.__DSH_BOOT__ = { dshVersion: "0.2.2" };
+const legacy = freshExports();
+const legacyContext = context([{ trigger: "/", name: "skill", candidates: async () => [] }]);
+legacy.apply(legacyContext.ctx);
+assert.equal(diagnostics().dshVersion, "0.2.2");
+for (const dispose of legacyContext.disposers) dispose();
+
+// Missing service: inactive, fail soft, diagnostics still identify the adapter.
+globalThis.window.__DSH_BOOT__ = { release: { version: "0.4.0-rc.2" } };
+const missing = freshExports();
+const missingDisposers = [];
+missing.apply({
+  effect(fn) {
+    missingDisposers.push(fn());
+  }
+});
+const missingDiagnostic = diagnostics();
+assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "inactive");
+assert.equal(missingDiagnostic.error, "inputTriggers service unavailable");
+assert.equal(missingDiagnostic.adapter, "input-trigger-source-wrap");
+assert.equal(missingDiagnostic.adapterReady, false);
+assert.equal(missingDiagnostic.dshVersion, "0.4.0-rc.2");
+assert.equal(JSON.parse(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.report()).adapter, "input-trigger-source-wrap");
+for (const dispose of missingDisposers) dispose();
+
+// Malformed service shape: inactive, no throw.
+const malformed = freshExports();
+const malformedDisposers = [];
+malformed.apply({
+  inputTriggers: { live: { sources: "not-an-array" } },
+  effect(fn) {
+    malformedDisposers.push(fn());
+  }
+});
+assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "inactive");
+assert.equal(diagnostics().adapterReady, false);
+assert.equal(diagnostics().error, "inputTriggers service unavailable");
+for (const dispose of malformedDisposers) dispose();
+
+// Source without candidates(): inactive immediately, not stuck in waiting.
+const noCandidates = freshExports();
+const noCandidatesDisposers = [];
+noCandidates.apply({
+  inputTriggers: { live: { sources: [{ trigger: "/", name: "skill" }] } },
+  effect(fn) {
+    noCandidatesDisposers.push(fn());
+  }
+});
+assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "inactive");
+assert.equal(diagnostics().error, "skill source has no candidates()");
+assert.equal(diagnostics().sourceSeen, true);
+assert.equal(diagnostics().adapterReady, true);
+assert.equal(diagnostics().candidates, "undefined");
+for (const dispose of noCandidatesDisposers) dispose();
+
+// The ctx.get('inputTriggers') fallback still resolves the service.
+globalThis.window.__DSH_BOOT__ = { release: { version: "0.4.0-rc.2" } };
+const viaGet = freshExports();
+const viaGetSource = { trigger: "/", name: "skill", candidates: async () => originalItems };
+const viaGetDisposers = [];
+viaGet.apply({
+  get(name) {
+    return name === "inputTriggers" ? { live: { sources: [viaGetSource] } } : undefined;
+  },
+  effect(fn) {
+    viaGetDisposers.push(fn());
+  }
+});
+assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "active");
+assert.match((await viaGetSource.candidates({}, { query: "story" }))[0].label, /对白与潜台词/);
+for (const dispose of viaGetDisposers) dispose();
+
+// A non-array candidates() result is passed through unchanged.
+const nonArray = freshExports();
+const nonArraySource = { trigger: "/", name: "skill", candidates: async () => null };
+const nonArrayContext = context([nonArraySource]);
+nonArray.apply(nonArrayContext.ctx);
+assert.equal(await nonArraySource.candidates({}, {}), null);
+for (const dispose of nonArrayContext.disposers) dispose();
+
+delete globalThis.window.__DSH_BOOT__;
+const unknown = freshExports();
+const unknownContext = context([]);
+unknown.apply(unknownContext.ctx);
+assert.equal(diagnostics().dshVersion, "unknown");
+assert.equal(globalThis.window.__DSH_SKILL_DISPLAY_ENRICHMENT__.status, "waiting");
+for (const dispose of unknownContext.disposers) dispose();
 
 console.log("patch test passed");

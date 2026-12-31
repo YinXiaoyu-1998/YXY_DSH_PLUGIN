@@ -28,12 +28,21 @@ dsh-skill-display-enrichment
 ```
 
 安装后重启 DSH 或重新加载插件列表。想固定版本就在包名后加版本号，例如
-`dsh-skill-display-enrichment@0.4.2`。用中国大陆镜像源安装时，镜像可能比 npm 慢，需要最新版
+`dsh-skill-display-enrichment@0.4.3`。用中国大陆镜像源安装时，镜像可能比 npm 慢，需要最新版
 请把安装源切到官方源。
 
 ## 开启 / 关闭
 
 在 **设置 → 插件** 里启用或停用。停用后菜单恢复成 DSH 原生的「id + 英文描述」。
+
+## 兼容性
+
+支持 **DSH 0.2.x 到 0.4.x**，已在 **DSH 0.4.0-rc.2** 上验证。
+
+插件通过一个适配器（`inputTriggers.live.sources` 上的 `skill` 源包装）来装饰 `/` 技能菜单；
+如果当前 DSH 没有这个内部结构，插件会保持不活动并让菜单按原生方式工作，不会把界面弄坏。
+如果 DSH 自己开始提供显示名，插件会自动退让。诊断报告里的 `dshVersion`、`adapter` 和
+`adapterReady` 可以确认当前宿主版本与所走的适配路径。
 
 ## 已知限制
 
