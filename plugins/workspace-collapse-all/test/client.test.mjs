@@ -128,7 +128,7 @@ function load(react) {
   });
 }
 
-function mount(exports) {
+function mount(exports, overrides = {}) {
   const effects = [];
   const registrations = [];
   const injected = [];
@@ -153,6 +153,9 @@ function mount(exports) {
     effect(callback, label) {
       assert.equal(typeof label, "string");
       effects.push(callback());
+    },
+    get(name) {
+      return overrides[name];
     },
   };
   exports.apply(ctx);
@@ -202,6 +205,12 @@ assert.equal(api.state.status, "active");
 area = null;
 assert.equal(await api.toggleAll(), null);
 assert.equal(api.state.lastError, "list-area-missing");
+const missingArea = JSON.parse(api.report());
+assert.equal(missingArea.adapter.name, "dom-workspace-rows");
+assert.equal(missingArea.adapter.kind, "dom");
+assert.equal(missingArea.adapter.available, false);
+assert.equal(missingArea.adapter.area, false);
+assert.equal(missingArea.adapter.rows, 0);
 
 area = makeArea([]);
 assert.equal(await api.toggleAll(), null);
@@ -260,8 +269,31 @@ assert.equal(inert.clicks, 1);
 assert.deepEqual(api.summarize(), { total: 1, expanded: 1 });
 
 const report = JSON.parse(api.report());
-assert.equal(report.version, "0.1.5");
+assert.equal(report.version, "0.1.6");
 assert.equal(report.lastError, "no-effect");
+assert.equal(report.dshVersion, "unknown");
+assert.equal(report.adapter.name, "dom-workspace-rows");
+assert.equal(report.adapter.kind, "dom");
+assert.equal(report.adapter.available, true);
+assert.equal(report.adapter.rows, 1);
+assert.equal(report.adapter.expanded, 1);
+assert.equal(report.adapter.selectors.area, "[data-sidebar-list-area]");
+assert.equal(report.adapter.selectors.row, '[data-row-key^="workspace:"]');
+
+// Host version diagnostics understand the 0.4 boot graph and legacy fields.
+globalThis.window.__DSH_BOOT__ = {
+  rev: "test-rev",
+  release: { version: "0.4.0-rc.2", commit: "abc123" },
+  entries: [],
+  batches: [],
+};
+assert.equal(JSON.parse(api.report()).dshVersion, "0.4.0-rc.2");
+globalThis.window.__DSH_BOOT__ = { version: "0.2.1-rc.2" };
+assert.equal(JSON.parse(api.report()).dshVersion, "0.2.1-rc.2");
+globalThis.window.__DSH_BOOT__ = { dshVersion: "0.1.9" };
+assert.equal(JSON.parse(api.report()).dshVersion, "0.1.9");
+delete globalThis.window.__DSH_BOOT__;
+assert.equal(JSON.parse(api.report()).dshVersion, "unknown");
 
 const styleDisposer = first.effects[1];
 styleDisposer();
@@ -307,6 +339,87 @@ assert.equal(openButton.props["aria-disabled"], undefined);
 const closedTree = render({ total: 3, expanded: 0 }, { wide: true });
 assert.equal(closedTree.children[0].props["aria-label"], dicts.zh.expand);
 assert.equal(closedTree.children[0].props.title, dicts.zh.expand);
+
+/* ------------------------------------------------------- official adapter */
+
+// A future official uiWorkspace API takes priority over DOM rows. The test
+// fake matches the adapter contract and records every mutation.
+const officialExports = load(makeReact());
+const officialGroups = [
+  { key: "one", expanded: true },
+  { key: "two", expanded: false },
+];
+const setCalls = [];
+let unsubscribeCalls = 0;
+const officialMount = mount(officialExports, {
+  uiWorkspace: {
+    getWorkspaceGroups: () => officialGroups,
+    setGroupExpanded: (key, expanded) => {
+      setCalls.push([key, expanded]);
+      const group = officialGroups.find((item) => item.key === key);
+      if (group) group.expanded = expanded;
+      return Promise.resolve();
+    },
+    subscribeWorkspaceGroups: () => () => { unsubscribeCalls += 1; },
+  },
+});
+const officialApi = globalThis.window.__DSH_WORKSPACE_COLLAPSE_ALL__;
+const officialReport = JSON.parse(officialApi.report());
+assert.equal(officialReport.version, "0.1.6");
+assert.equal(officialReport.adapter.name, "official-ui-workspace");
+assert.equal(officialReport.adapter.kind, "official");
+assert.equal(officialReport.adapter.available, true);
+assert.equal(officialReport.adapter.total, 2);
+assert.equal(officialReport.adapter.expanded, 1);
+const officialCollapsed = await officialApi.toggleAll();
+assert.equal(officialCollapsed.action, "collapse");
+assert.equal(officialCollapsed.count, 1);
+assert.deepEqual(setCalls, [["one", false]]);
+assert.deepEqual(officialApi.summarize(), { total: 2, expanded: 0 });
+const officialExpanded = await officialApi.toggleAll();
+assert.equal(officialExpanded.action, "expand");
+assert.equal(officialExpanded.count, 2);
+assert.deepEqual(officialApi.summarize(), { total: 2, expanded: 2 });
+assert.equal(unsubscribeCalls, 0);
+assert.ok(officialMount.registrations.length === 1);
+
+/* --------------------------------------------- strict Cordis-like proxy ctx */
+
+// Cordis throws when a plugin reads an undeclared service directly. The
+// adapter probe must use ctx.get instead, and a missing service must fall
+// back to the DOM adapter without throwing during apply.
+const strictExports = load(makeReact());
+const strictRegistrations = [];
+const strictCtx = new Proxy({
+  locale: { register: () => () => {} },
+  slots: {
+    inject: (_key, callback) => callback(),
+    register: (options, component) => {
+      strictRegistrations.push({ options, component });
+      return () => {};
+    },
+  },
+  effect: (callback) => { callback(); },
+  get: (name) => {
+    assert.equal(name, "uiWorkspace");
+    return undefined;
+  },
+}, {
+  get(target, prop, receiver) {
+    if (prop === "then") return undefined;
+    if (!(prop in target)) {
+      throw new Error("cannot get property \"" + String(prop) + "\" without inject");
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});
+strictExports.apply(strictCtx);
+const strictApi = globalThis.window.__DSH_WORKSPACE_COLLAPSE_ALL__;
+const strictReport = JSON.parse(strictApi.report());
+assert.equal(strictReport.status, "active");
+assert.equal(strictReport.adapter.name, "dom-workspace-rows");
+assert.equal(strictReport.adapter.kind, "dom");
+assert.equal(strictRegistrations.length, 1);
 
 
 console.log("workspace-collapse-all: client tests passed");

@@ -1,0 +1,29 @@
+name: e2e
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ui-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: Install pnpm and DSH CLI
+        run: |
+          npm install --global pnpm@11
+          npm install --global @deepseek-ai/dsh@0.4.0-rc.2
+      - name: Verify DSH and Chrome are available
+        run: |
+          command -v dsh
+          command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser
+      - name: Run real-UI e2e
+        run: npm run test:e2e

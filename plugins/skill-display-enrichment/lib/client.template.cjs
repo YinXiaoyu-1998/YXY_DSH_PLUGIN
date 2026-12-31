@@ -26,7 +26,13 @@ window.__ModuleLoader__.load({
     function dshVersion() {
       const boot = window.__DSH_BOOT__;
       if (!boot || typeof boot !== "object") return "unknown";
-      return String(boot.version || boot.dshVersion || "unknown");
+      const release = boot.release;
+      const version = release && typeof release === "object" ? release.version : undefined;
+      return String(version || boot.version || boot.dshVersion || "unknown");
+    }
+
+    function isSupportedVersion(version) {
+      return /^0\.[234]\./.test(version);
     }
 
     function log(message) {
@@ -41,15 +47,68 @@ window.__ModuleLoader__.load({
       return { metadataCount: Object.keys(META).length };
     }
 
-    function findSource(service) {
-      if (!service || !service.live || !Array.isArray(service.live.sources)) return undefined;
-      return service.live.sources.find(
-        (item) => item.trigger === SOURCE.trigger && item.name === SOURCE.name
-      );
-    }
+    /**
+     * Isolate the one non-public host surface this plugin touches:
+     * `ctx.inputTriggers.live.sources` and the existing `/skill` source's
+     * `candidates()` method. Everything else in this file talks to this
+     * adapter, so a future DSH change (or an official display-metadata API)
+     * only requires a new adapter implementation here.
+     */
+    const HOST_ADAPTER = {
+      name: "input-trigger-source-wrap",
+      surface: "inputTriggers.live.sources",
+      probe(service) {
+        const hasService = service !== undefined && service !== null;
+        const live = hasService && service.live !== undefined && service.live !== null ? service.live : null;
+        const hasSources = live !== null && Array.isArray(live.sources);
+        return { service: hasService, live: live !== null, sources: hasSources, available: hasService && hasSources };
+      },
+      findSkillSource(service) {
+        if (!this.probe(service).available) return undefined;
+        return service.live.sources.find((item) =>
+          item !== null && typeof item === "object" && item.trigger === SOURCE.trigger && item.name === SOURCE.name
+        );
+      },
+      wrapSkillSource(source, hooks) {
+        if (source[MARK] === true) return { installed: false, alreadyPatched: true, restore: () => {} };
+        if (typeof source.candidates !== "function") {
+          return { installed: false, reason: "source-without-candidates", restore: () => {} };
+        }
+        const original = source.candidates;
+        let active = true;
+        const patched = async function (session, options) {
+          const items = await original.call(this, session, options);
+          if (!Array.isArray(items)) return items;
+          if (!hooks.nativeChecked() && items.length > 0) {
+            hooks.markChecked();
+            if (isNative(items)) {
+              hooks.onNative();
+              restore();
+              return items;
+            }
+          }
+          return items.map((item) => {
+            const meta = hooks.meta[item.name];
+            if (!meta) return item;
+            return { ...item, label: meta.label, description: meta.description };
+          });
+        };
+        const restore = () => {
+          if (!active) return;
+          active = false;
+          if (source.candidates === patched) source.candidates = original;
+          delete source[MARK];
+          hooks.onRestore();
+        };
+        source.candidates = patched;
+        source[MARK] = true;
+        return { installed: true, alreadyPatched: false, restore };
+      }
+    };
 
     function diagnose(service) {
-      const source = findSource(service);
+      const source = HOST_ADAPTER.findSkillSource(service);
+      const probe = HOST_ADAPTER.probe(service);
       const c = counts();
       state.lastCheck = new Date().toISOString();
       return {
@@ -58,6 +117,9 @@ window.__ModuleLoader__.load({
         builtAt: BUILD.builtAt,
         metadataHash: BUILD.metadataHash,
         dshVersion: dshVersion(),
+        adapter: HOST_ADAPTER.name,
+        adapterSurface: HOST_ADAPTER.surface,
+        adapterReady: probe.available,
         status: state.status,
         nativeSupport: state.nativeSupport,
         nativeChecked: state.nativeChecked,
@@ -105,103 +167,97 @@ window.__ModuleLoader__.load({
       state.lastCheck = null;
       state.error = null;
       const service = ctx.inputTriggers ?? (ctx.get ? ctx.get("inputTriggers") : undefined);
+      const probe = HOST_ADAPTER.probe(service);
       const c = counts();
+      const version = dshVersion();
       log(
         "v" + BUILD.version + " loaded (build " + BUILD.builtAt + ", hash " + BUILD.metadataHash + "); " +
-        "DSH " + dshVersion() + "; " + c.metadataCount + " labels"
+        "DSH " + version + "; " + c.metadataCount + " labels"
       );
-      if (dshVersion() !== "unknown" && dshVersion().indexOf("0.2.") !== 0) {
-        log("note: this build targets DSH 0.2.x-0.4.x; running " + dshVersion() + " - verify the menu shape");
+      if (version !== "unknown" && !isSupportedVersion(version)) {
+        log("note: this build targets DSH 0.2.x-0.4.x; running " + version + " - verify the menu shape");
       }
       publish(service);
 
-      if (!service || !service.live || !Array.isArray(service.live.sources)) {
+      if (!probe.available) {
         state.status = "inactive";
         state.error = "inputTriggers service unavailable";
         warn("inputTriggers service is unavailable; plugin inactive");
         return;
       }
 
-      let restore = null;
+      let wrapped = null;
       let timer = null;
       let attempts = 0;
 
       const patch = (source) => {
-        if (source[MARK] === true) return true;
-        if (typeof source.candidates !== "function") {
-          state.status = "inactive";
-          state.error = "skill source has no candidates()";
-          warn("skill source has no candidates(); plugin inactive");
+        const result = HOST_ADAPTER.wrapSkillSource(source, {
+          meta: META,
+          nativeChecked: () => state.nativeChecked,
+          markChecked: () => { state.nativeChecked = true; },
+          onNative: () => {
+            state.nativeSupport = true;
+            state.status = "native";
+            state.error = null;
+            log("native displayName/shortDescription detected; plugin idle");
+          },
+          onRestore: () => { state.patched = false; },
+        });
+        if (result.alreadyPatched) {
+          wrapped = { restore: () => {} };
+          state.sourceSeen = true;
+          state.patched = true;
+          state.status = "active";
+          state.error = null;
+          return true;
+        }
+        if (!result.installed) {
+          if (result.reason === "source-without-candidates") {
+            state.status = "inactive";
+            state.error = "skill source has no candidates()";
+            warn("skill source has no candidates(); plugin inactive");
+          }
           return false;
         }
 
-        const original = source.candidates;
-        const patched = async function (session, options) {
-          const items = await original.call(this, session, options);
-          if (!Array.isArray(items)) return items;
-
-          if (!state.nativeChecked && items.length > 0) {
-            state.nativeChecked = true;
-            if (isNative(items)) {
-              state.nativeSupport = true;
-              state.status = "native";
-              state.error = null;
-              if (restore) restore();
-              log("native displayName/shortDescription detected; plugin idle");
-              return items;
-            }
-          }
-
-          state.patched = true;
-          return items.map((item) => {
-            const meta = META[item.name];
-            if (!meta) return item;
-            return { ...item, label: meta.label, description: meta.description };
-          });
-        };
-
-        source.candidates = patched;
-        source[MARK] = true;
+        wrapped = result;
         state.sourceSeen = true;
         state.patched = true;
         state.status = "active";
         state.error = null;
-        restore = () => {
-          if (source.candidates === patched) source.candidates = original;
-          delete source[MARK];
-          state.patched = false;
-        };
         log("patched /skill menu source; " + c.metadataCount + " labels available");
         return true;
       };
 
       const attempt = () => {
-        const source = findSource(service);
+        const source = HOST_ADAPTER.findSkillSource(service);
         if (source === undefined) return false;
         state.sourceSeen = true;
         return patch(source);
       };
 
       if (!attempt()) {
-        state.status = "waiting";
-        timer = window.setInterval(() => {
-          attempts += 1;
-          if (attempt()) {
-            window.clearInterval(timer);
-            timer = null;
-          } else if (attempts >= 100) {
-            window.clearInterval(timer);
-            timer = null;
-            state.status = "inactive";
-            state.error = "skill source not found after 10s";
-            warn("skill source not found; plugin inactive");
-          }
-        }, 100);
+        if (!state.sourceSeen) {
+          state.status = "waiting";
+          timer = window.setInterval(() => {
+            attempts += 1;
+            if (attempt()) {
+              window.clearInterval(timer);
+              timer = null;
+            } else if (attempts >= 100) {
+              window.clearInterval(timer);
+              timer = null;
+              state.status = "inactive";
+              state.error = "skill source not found after 10s";
+              warn("skill source not found; plugin inactive");
+            }
+          }, 100);
+        }
       }
 
       ctx.effect(() => () => {
         if (timer) window.clearInterval(timer);
-        if (restore) restore();
+        if (wrapped) wrapped.restore();
         state.status = "disposed";
         log("disposed");
       }, "skill-display-enrichment");
