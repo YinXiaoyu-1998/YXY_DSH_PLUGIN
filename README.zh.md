@@ -65,9 +65,10 @@ dsh plugin --profile desktop add dsh-skill-display-enrichment
 
 ### skill-display-enrichment
 
-输入框里敲 `/` 打开技能菜单时，每一行会显示本地化名称和简短说明（文案来自各 skill 的
-`agents/openai.yaml`），读起来是「本地化名称 + 简短说明」，而不是一行裸 id。当前版本覆盖
-哪些 skill，取决于插件内置的清单。
+输入框里敲 `/` 打开技能菜单时，每一行会显示本地化名称和简短说明（运行时从各 skill 的
+`agents/openai.yaml` 读取，新增或修改 skill 无需重新发布插件），读起来是「本地化名称 +
+简短说明」，而不是一行裸 id。当 Host 元数据路由不可用时（例如旧版 DSH 或非 owner 的远程
+客户端），插件会回退到内置的兜底清单。
 
 - 选中一行，插入的仍然是真实命令，例如 `/skill-name`。
 - 如果某个 DSH 版本开始原生支持显示名，这个插件会自动退让，用回原生菜单。

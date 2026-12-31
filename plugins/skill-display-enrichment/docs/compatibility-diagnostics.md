@@ -25,7 +25,7 @@ Only active changes visible behavior. native and inactive are intentional no-ops
 
 One line at startup:
 
-    [skill-display-enrichment] v0.4.3 loaded (build 2026-10-20T05:05:10.207Z, hash 4439d703fabd); DSH 0.4.0-rc.2; 32 labels
+    [skill-display-enrichment] v0.4.4 loaded (build 2026-10-20T05:05:10.207Z, hash 4439d703fabd); DSH 0.4.0-rc.2; 32 labels
 
 The fields are:
 
@@ -55,7 +55,7 @@ It returns a JSON string with:
 
     {
       "plugin": "dsh-skill-display-enrichment",
-      "version": "0.4.3",
+      "version": "0.4.4",
       "builtAt": "2026-10-20T05:05:10.207Z",
       "metadataHash": "4439d703fabd",
       "dshVersion": "0.4.0-rc.2",
@@ -69,10 +69,27 @@ It returns a JSON string with:
       "sourceSeen": true,
       "candidates": "function",
       "metadataCount": 32,
+      "metadataSource": "host",
+      "hostMetadataCount": 2,
+      "embeddedMetadataCount": 32,
+      "effectiveMetadataCount": 34,
+      "metadataRevision": "abcdefabcdef",
+      "lastMetadataError": null,
       "error": null
     }
 
-diagnose() returns the same data as an object; build returns the generated build-info object.
+diagnose() returns the same data as an object; build returns the generated build-info object. `metadataCount` remains the embedded snapshot count for compatibility; `effectiveMetadataCount` is what the menu actually merges.
+
+## Dynamic skill metadata
+
+The Host entry (`lib/index.mjs`) attaches its helpers inside `apply()` with `ctx.inject(['webServer', 'sessionSkillCatalog'], ...)`, so profiles without a Web server (headless, ACP) still load the plugin. It registers exactly one route and revalidates files per request:
+
+- Exact GET `/__dsh-skill-display-enrichment/metadata?sessionId=<encoded>` with `auth: 'required'`; the handler additionally requires `peer.principal.kind === 'owner'` (otherwise 403 `owner-only`).
+- `405 method-not-allowed` for non-GET; `400 invalid-session-id`; `404 session-not-found`; `500 metadata-unavailable` on other failures. Error bodies contain only a short code, never paths or file contents.
+- `200` body: `{ version: 1, revision: <12-hex>, entries: { <skillName>: { label?, description? } } }`. Entry count is capped at 500, labels at 120 characters, descriptions at 300 characters.
+- Only each `SkillEntry.path` ending in `SKILL.md` is used, to read its sibling `agents/openai.yaml`. Parsed fields are `display_name` / `short_description`, accepted at top level or directly under `interface:`; missing or malformed files are skipped without affecting other skills.
+- A per-path cache keyed by `mtimeMs` + file `size` re-reads only changed YAML. This is deliberate: `skills/change` does not fire for edits to `agents/openai.yaml`.
+- The browser fetches the route relative to `document.baseURI` (`__dsh-skill-display-enrichment/metadata?...`) with `accept: application/json`, `credentials: same-origin`, and `cache: no-store`; it never hardcodes a host or port. Host entries override embedded entries field by field; within the 500 ms cache window the previous result is reused, and after that TTL the next menu open/query revalidates. Missing route, old Host, malformed payload, or fetch/network errors fall back to the embedded snapshot; `metadataSource` reports `host` or `embedded`.
 
 ## Host adapter
 
@@ -120,7 +137,8 @@ In all failure paths, the menu continues to work with the host's own name/descri
 
 ## Verification
 
-- node test/patch.test.mjs covers active, native, late-source, dispose, DSH 0.4 release boots, legacy boots, missing/malformed service shapes, and source-without-candidates paths.
+- `node test/patch.test.mjs` covers active, native, late-source, dispose, DSH 0.4/legacy boot shapes, missing/malformed service shapes, host metadata merge/fallback, TTL refetch, and diagnostics.
+- `node test/metadata.test.mjs` covers YAML parsing, cache revalidation by mtime/size, missing/malformed files, size/count/string limits, route status codes and owner-only access, no-path/no-body output, Cordis route registration, and template/generated client parity.
 - In a live Web profile, open DevTools and run:
       window.__DSH_SKILL_DISPLAY_ENRICHMENT__.report()
-- Confirm the startup line and the status match the visible menu behavior.
+- Confirm the startup line and the status match the visible menu behavior, and `metadataSource` is `host` when the Host route is reachable (otherwise `embedded` with `lastMetadataError`).
